@@ -50,7 +50,7 @@ jobs:
           grep -q 'list-scroll-memory.js?v=1.0.0' index.html
           grep -q 'list-reorder.js?v=1.0.0' index.html
           grep -q 'option value="weekends">Weekends</option>' index.html
-          grep -q 'const CACHE_NAME = "hana-shell-v1-list-reorder-1"' service-worker.js
+          grep -q 'const CACHE_NAME = "hana-shell-v1-list-amounts-1"' service-worker.js
           grep -q 'list-scroll-memory.js?v=1.0.0' service-worker.js
           grep -q 'list-reorder.js?v=1.0.0' service-worker.js
           grep -q 'hana-v1-2026-11-03-list-reorder' list-reorder.js
@@ -256,6 +256,25 @@ jobs:
             });
             if(columnReorder.blocked!==false||columnReorder.moved!==true||columnReorder.order.join(',')!=='col-b,col-a,col-c'||Math.abs(columnReorder.before-columnReorder.after)>3||!columnReorder.noPageX)throw new Error('Column reorder/scroll preservation regressed '+JSON.stringify(columnReorder));
 
+            const amounts=await page.evaluate(()=>{
+              const now=Date.now(), item=(id,detail,lane="both",completed=false)=>({id,title:id,quantity:"",detail,lane,completed,createdAt:now,updatedAt:now});
+              const list=normalizeList({id:"amount-qa",name:"Bills QA",space:"personal",amountEnabled:true,detailLabel:"Total",columnMode:true,columnCount:4,
+                items:[item("a","40,500","column4"),item("b","35000","partner",true),item("c","1310","column4"),item("d","0","both"),item("e","not a price","both")]});
+              const converted=convertLegacyListAmounts(list), totals=listAmountTotals(list.items);
+              state.lists=[list];state.activeListId=list.id;state.currentPage="lists";render();
+              const summary=!!document.querySelector(".list-amount-summary"), columns=document.querySelectorAll(".list-lane-amount").length;
+              const noX=document.documentElement.scrollWidth<=innerWidth+2;
+              toggleListItem(list.id,"a");const checked=listAmountTotals(list.items);
+              openListItemModal(list.id,"c");document.getElementById("listItemAmount").value="1310.55";saveListItem();
+              const edited=listAmountTotals(list.items);
+              const restored=normalizeList(JSON.parse(localStorage.getItem("hana_app_v1")).lists.find(x=>x.id===list.id));
+              openListModal(list.id);const settings=document.getElementById("listAmountEnabled").checked;closeModal("listModal");
+              const ordinary=normalizeList({name:"ordinary",items:[item("ordinary","35")]});
+              return {converted,totals,checked,edited,restored:listAmountTotals(restored.items),notes:restored.items.find(x=>x.id==="e").detail,zero:restored.items.find(x=>x.id==="d").amountCents,
+                summary,columns,noX,settings,ordinary:!ordinary.amountEnabled&&!listAmountSummaryHTML(ordinary),
+                bad:parseListAmount("1,23")===null&&parseListAmount("-1")===null&&parseListAmount("0.001")===null,seen:state.settings.lastSeenListAmountKey};
+            });
+            if(amounts.converted!==4||amounts.totals.total!==7681000||amounts.totals.paid!==3500000||amounts.checked.remaining!==131000||amounts.edited.remaining!==131055||amounts.restored.total!==7681055||amounts.notes!=="not a price"||amounts.zero!==0||!amounts.summary||amounts.columns!==4||!amounts.noX||!amounts.settings||!amounts.ordinary||!amounts.bad||amounts.seen!=="hana-v1-2026-12-01-list-amounts")throw new Error("List amount regression "+JSON.stringify(amounts));
             const intelligence=await page.evaluate(()=>{
               const space=state.spaces[0]?.id||'personal';
               state.tasks=[{id:'ai-a',title:'Submit visa application',notes:'after passport photo',space,dueDate:todayISO(),done:false,estimatedMinutes:60,createdAt:Date.now(),updatedAt:Date.now()},{id:'ai-b',title:'Get passport photo',space,done:false,estimatedMinutes:15,createdAt:Date.now(),updatedAt:Date.now()},{id:'ai-c',title:'Write Japan itinerary',space,done:false,estimatedMinutes:30,createdAt:Date.now(),updatedAt:Date.now()},{id:'ai-d',title:'Review Japan food list',space,done:false,estimatedMinutes:20,createdAt:Date.now(),updatedAt:Date.now()},{id:'ai-e',title:'Book Japan hotel',space,done:false,estimatedMinutes:20,createdAt:Date.now(),updatedAt:Date.now()}];
