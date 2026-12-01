@@ -835,6 +835,67 @@ function validColumnType(type) {
   return types.includes(type) ? type : "text";
 }
 
+// List amounts are integer minor units; blank is null, zero is valid.
+function parseListAmount(value) {
+  const raw = String(value ?? "").trim();
+  if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(raw)) return null;
+  const [whole, fraction = ""] = raw.replace(/,/g, "").split(".");
+  const cents = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+  return Number.isSafeInteger(cents) && cents >= 0 && cents <= 1000000000000 ? cents : null;
+}
+const LIST_AMOUNT_CURRENCIES = ["PHP", "USD", "JPY", "EUR", "GBP"];
+function listAmountCurrency(value) { return LIST_AMOUNT_CURRENCIES.includes(value) ? value : "PHP"; }
+function validListAmount(value) { return Number.isSafeInteger(value) && value >= 0 && value <= 1000000000000 ? value : null; }
+function formatListAmount(list, cents) {
+  return new Intl.NumberFormat(undefined, {style:"currency", currency:listAmountCurrency(list.amountCurrency), minimumFractionDigits:2, maximumFractionDigits:2}).format(cents/100);
+}
+function listAmountTotals(items) {
+  let total=0, paid=0, count=0;
+  for (const item of items) {
+    const cents=validListAmount(item.amountCents);
+    if(cents===null)continue;
+    total+=cents; count++;
+    if(item.completed)paid+=cents;
+  }
+  return {total,paid,remaining:total-paid,count};
+}
+// Explicit conversion only; recognize an exact numeric Total/Amount/Price field.
+function legacyListAmount(list,item) {
+  const candidates=[];
+  for(const [field,label] of [["quantity",list.quantityLabel],["detail",list.detailLabel]]) {
+    if(field==="detail" && isPackingList(list))continue;
+    const raw=String(item[field]??"").trim();
+    const prefixed=raw.match(/^(?:total|amount|price)\s*:\s*(.+)$/i);
+    if(!prefixed && !/^(?:total|amount|price)$/i.test(String(label||"").trim()))continue;
+    const value=(prefixed?prefixed[1]:raw).trim();
+    // Do not reinterpret explicitly marked non-PHP or mismatched currency.
+    const currency=listAmountCurrency(list.amountCurrency);
+    const symbol={PHP:"₱",USD:"$",JPY:"¥",EUR:"€",GBP:"£"}[currency];
+    const cleaned=value.startsWith(symbol)?value.slice(symbol.length).trim():value;
+    const cents=parseListAmount(cleaned);
+    if(cents!==null)candidates.push({field,cents});
+  }
+  return candidates.length===1?candidates[0]:null;
+}
+function convertLegacyListAmounts(list) {
+  let count=0;
+  for(const item of list.items) {
+    if(validListAmount(item.amountCents)!==null)continue;
+    const match=legacyListAmount(list,item);
+    if(!match)continue;
+    item.amountCents=match.cents;
+    item[match.field]=""; // Explicitly requested move, not a second copy.
+    item.updatedAt=Date.now();count++;
+  }
+  return count;
+}
+function listAmountSummaryHTML(list) {
+  if(!list.amountEnabled||!list.amountSummary)return "";
+  const {total,paid,remaining,count}=listAmountTotals(list.items);
+  const fmt=n=>escapeHTML(formatListAmount(list,n));
+  const progress=total?Math.round(paid/total*100):0;
+  return `<div class="list-amount-summary" aria-label="Amount summary"><small>Remaining to pay</small><strong class="list-amount-remaining">${fmt(remaining)}</strong><div class="list-amount-totals"><div><small>Total amount</small><b>${fmt(total)}</b></div><div><small>Paid / set aside</small><b>${fmt(paid)}</b></div></div><div class="progress-track"><div class="progress-fill" style="width:${progress}%"></div></div><small>${count} of ${list.items.length} items have amounts · ${progress}% of amount completed</small></div>`;
+}
 function normalizeList(list = {}) {
   const hasColumnMode = Object.prototype.hasOwnProperty.call(list, "columnMode");
   const inferredGroceryColumns = /\bgrocer(?:y|ies)\b/i.test(String(list.name || "")) || String(list.icon || "") === "🛒";
@@ -855,6 +916,10 @@ function normalizeList(list = {}) {
     templateType,
     tripStartAt: String(list.tripStartAt || ""),
     packingCustomCategories: templateType === "packing" && Array.isArray(list.packingCustomCategories) ? [...new Set(list.packingCustomCategories.map(value => String(value || "").trim()).filter(Boolean))].slice(0, 40) : [],
+    amountEnabled: list.amountEnabled === true,
+    amountSummary: list.amountSummary !== false,
+    amountColumnTotals: list.amountColumnTotals !== false,
+    amountCurrency: listAmountCurrency(list.amountCurrency),
     quantityLabel: hasQuantityLabel ? String(list.quantityLabel || "") : "Quantity",
     detailLabel: hasDetailLabel ? String(list.detailLabel || "") : "Detail",
     columnMode: hasColumnMode ? Boolean(list.columnMode) : inferredGroceryColumns,
@@ -871,6 +936,7 @@ function normalizeList(list = {}) {
           id: item.id || createId(),
           title: String(item.title || ""),
           quantity: String(item.quantity || ""),
+          amountCents: validListAmount(item.amountCents),
           detail: templateType === "packing" ? normalizePackingStoredCategory(String(item.detail || item.notes || ""), String(item.title || "")) : String(item.detail || item.notes || ""),
           lane: laneIds.includes(item.lane) ? item.lane : "both",
           completed: Boolean(item.completed),
@@ -1133,12 +1199,14 @@ const HANA_DISPLAY_VERSION = "1";
 // Public Version 1 stays 1.0.0 while Hana is unreleased. This separate key lets
 // meaningful pre-release updates show once without changing storage/version identity.
 const HANA_WHATS_NEW_KEY = "hana-v1-2026-08-16-weekend-reminders";
+const HANA_LIST_AMOUNT_KEY = "hana-v1-2026-12-01-list-amounts";
 const HANA_RELEASE_NOTES = {
   version: HANA_DISPLAY_VERSION,
-  date: "August 16, 2026",
+  date: "December 1, 2026",
   title: "Hana got smarter 🌸",
   intro: "A lot changed inside Version 1. Hana can understand more of what you save, help you review and plan it, keep routines easier to read, and protect your data more carefully—without changing Hana’s public Version 1 / 1.0.0 identity.",
   items: [
+    { icon:"💸", title:"See what’s left to pay", text:"Enable amounts in any list to see total, paid and remaining balances. Move existing numeric Total fields into Amount if you choose." },
     { icon:"🔔", title:"Weekend reminders", text:"Choose Weekends to repeat only on Saturday and Sunday. If the selected start date is Monday through Friday, Hana moves the first occurrence to the next Saturday so it never fires on a weekday." },
     { icon:"🧠", title:"Ask Hana & Smart Review", text:"Ask about your own tasks, notes, lists, projects, reminders and routines. Hana can find related things, unfinished work, possible duplicates, natural dates, follow-ups, conflicts and weekly-review items locally on your device." },
     { icon:"⏱️", title:"Smarter daily planning", text:"Time Pockets, priority suggestions, Rescue My Day, dependency checks, project clustering and safe conversion proposals help turn a busy Hana into a realistic plan without silently changing your data." },
@@ -1789,6 +1857,7 @@ function finishTutorial(){
   state.settings.tutorialCompleted=true;
   state.settings.lastSeenUpdateVersion=HANA_APP_VERSION;
   state.settings.lastSeenWhatsNewKey=HANA_WHATS_NEW_KEY;
+  state.settings.lastSeenListAmountKey=HANA_LIST_AMOUNT_KEY;
   saveState();
   closeModal("tutorialModal");
 }
@@ -1811,13 +1880,14 @@ function openWhatsNew({markSeen=true}={}){
     let changed=false;
     if(state.settings.lastSeenUpdateVersion!==HANA_APP_VERSION){state.settings.lastSeenUpdateVersion=HANA_APP_VERSION;changed=true;}
     if(state.settings.lastSeenWhatsNewKey!==HANA_WHATS_NEW_KEY){state.settings.lastSeenWhatsNewKey=HANA_WHATS_NEW_KEY;changed=true;}
+    if(state.settings.lastSeenListAmountKey!==HANA_LIST_AMOUNT_KEY){state.settings.lastSeenListAmountKey=HANA_LIST_AMOUNT_KEY;changed=true;}
     if(changed)saveState({snapshot:false});
   }
   openModal("whatsNewModal");
 }
 function maybeOpenUpdateNote(){
   if(state.settings.tutorialCompleted!==true)return;
-  if(state.settings.lastSeenWhatsNewKey!==HANA_WHATS_NEW_KEY)setTimeout(()=>openWhatsNew(),240);
+  if(state.settings.lastSeenWhatsNewKey!==HANA_WHATS_NEW_KEY||state.settings.lastSeenListAmountKey!==HANA_LIST_AMOUNT_KEY)setTimeout(()=>{if(state.settings.lastSeenWhatsNewKey!==HANA_WHATS_NEW_KEY||state.settings.lastSeenListAmountKey!==HANA_LIST_AMOUNT_KEY)openWhatsNew();},240);
 }
 function maybeOpenFirstRunTutorial(){
   if(state.settings.tutorialCompleted===false)setTimeout(()=>openTutorial(),180);
@@ -3273,6 +3343,7 @@ function listLaneLabel(list, lane) {
 
 function listItemHTML(list, item, { compact = false, showLane = false, hideDetail = false } = {}) {
   const metaParts = [
+    list.amountEnabled && validListAmount(item.amountCents)!==null ? `<span class="list-item-amount">${escapeHTML(formatListAmount(list,item.amountCents))}</span>` : "",
     item.quantity ? `${escapeHTML(list.quantityLabel)}: ${escapeHTML(item.quantity)}` : "",
     item.detail && !hideDetail ? `${escapeHTML(list.detailLabel)}: ${escapeHTML(item.detail)}` : ""
   ].filter(Boolean);
@@ -3300,6 +3371,7 @@ function renderListColumnBoard(list, items) {
       const laneItems = items.filter(item => listEffectiveLane(list, item.lane) === lane.id);
       return `<section class="list-lane-column" data-list-lane="${lane.id}">
         <div class="list-lane-heading"><span>${lane.icon}</span><strong>${escapeHTML(lane.label)}</strong><small>${laneItems.length}</small></div>
+        ${list.amountEnabled && list.amountColumnTotals ? (()=>{const sums=listAmountTotals(list.items.filter(item=>listEffectiveLane(list,item.lane)===lane.id));return `<div class="list-lane-amount"><small>Remaining ${escapeHTML(formatListAmount(list,sums.remaining))}</small><small>Total ${escapeHTML(formatListAmount(list,sums.total))}</small></div>`;})() : ""}
         <div class="list-lane-items">${laneItems.length ? laneItems.map(item => listItemHTML(list,item,{compact:true})).join("") : `<button class="list-lane-empty" data-add-list-item="${list.id}" data-list-lane-default="${lane.id}">+ Add</button>`}</div>
       </section>`;
     }).join("")}
@@ -3339,6 +3411,7 @@ function renderSingleList(list) {
         <button class="mini-icon-button list-edit-button" data-edit-list="${list.id}" title="Edit list">✎</button>
       </div>
       <div class="progress-track"><div class="progress-fill" style="width:${progress}%"></div></div>
+      ${listAmountSummaryHTML(list)}
       <div class="checklist-toolbar">
         <button class="primary-button" data-add-list-item="${list.id}">+ Add item</button>
         ${completed ? `<button class="secondary-button" data-clear-checked="${list.id}">Remove checked</button>` : ""}
@@ -3350,7 +3423,7 @@ function renderSingleList(list) {
           <b class="quick-list-chevron">⌄</b>
         </summary>
         <div class="quick-list-add-body">
-          <div class="quick-list-add-head"><small>One line per item. Optional: item | quantity | detail</small></div>
+          <div class="quick-list-add-head"><small>One line per item. Optional: item | quantity | detail${list.amountEnabled?" | amount":""}</small></div>
           ${list.columnMode ? `<div class="quick-list-lane-picker"><label for="quickListLane_${list.id}">Add these to</label><select id="quickListLane_${list.id}">${listVisibleLanes(list).map((lane,index,lanes)=>`<option value="${lane.id}" ${index===lanes.length-1?"selected":""}>${lane.icon} ${escapeHTML(lane.label)}</option>`).join("")}</select></div>` : ""}
           <textarea id="quickListInput_${list.id}" class="quick-list-textarea" placeholder="Milk\nEggs | 1 tray\nShampoo | 2 | refill pouches"></textarea>
           <div class="quick-list-add-actions"><button class="secondary-button" data-quick-add-list="${list.id}">Add lines</button></div>
@@ -3385,6 +3458,11 @@ function clearListForm() {
   document.getElementById("listSpace").value = preferredSpace();
   document.getElementById("listQuantityLabel").value = "";
   document.getElementById("listDetailLabel").value = "";
+  document.getElementById("listAmountEnabled").checked = false;
+  document.getElementById("listAmountSummary").checked = true;
+  document.getElementById("listAmountColumnTotals").checked = true;
+  document.getElementById("listAmountCurrency").value = "PHP";
+  document.getElementById("listAmountConvert").checked = false;
   document.getElementById("listColumnMode").checked = false;
   document.getElementById("listColumnCount").value = "3";
   document.getElementById("listColumnPartnerLabel").value = "Column 1";
@@ -3412,6 +3490,10 @@ function openListModal(listId = "") {
     document.getElementById("listTripStartAt").value = String(list.tripStartAt || "").slice(0,16);
     document.getElementById("listQuantityLabel").value = list.quantityLabel ?? "";
     document.getElementById("listDetailLabel").value = list.detailLabel ?? "";
+    document.getElementById("listAmountEnabled").checked = list.amountEnabled === true;
+    document.getElementById("listAmountSummary").checked = list.amountSummary !== false;
+    document.getElementById("listAmountColumnTotals").checked = list.amountColumnTotals !== false;
+    document.getElementById("listAmountCurrency").value = listAmountCurrency(list.amountCurrency);
     document.getElementById("listColumnMode").checked = Boolean(list.columnMode);
     document.getElementById("listColumnCount").value = String(listColumnCount(list));
     const labels = listColumnLabels(list);
@@ -3449,6 +3531,10 @@ function saveList() {
     tripStartAt: packing ? (document.getElementById("listTripStartAt")?.value || "") : "",
     quantityLabel: document.getElementById("listQuantityLabel").value.trim(),
     detailLabel: document.getElementById("listDetailLabel").value.trim(),
+    amountEnabled: document.getElementById("listAmountEnabled").checked,
+    amountSummary: document.getElementById("listAmountSummary").checked,
+    amountColumnTotals: document.getElementById("listAmountColumnTotals").checked,
+    amountCurrency: document.getElementById("listAmountCurrency").value,
     columnMode: document.getElementById("listColumnMode").checked,
     columnCount: Math.max(1, Math.min(5, Number(document.getElementById("listColumnCount").value || 3))),
     columnLabels: {
@@ -3470,12 +3556,13 @@ function saveList() {
       if (!visibleLaneIds.has(item.lane)) item.lane = fallbackLane;
     });
   }
+  const converted = list.amountEnabled && document.getElementById("listAmountConvert").checked ? convertLegacyListAmounts(list) : 0;
   if (old) state.lists[state.lists.findIndex(item => item.id === id)] = list;
   else state.lists.push(list);
   pendingListTemplateItems=[];
   state.activeListId = list.id;
   closeModal("listModal");
-  showToast(old ? "Checklist updated ☑️" : "Checklist created ☑️");
+  showToast(converted ? `${converted} existing amount${converted===1?"":"s"} moved to Amount ☑️` : old ? "Checklist updated ☑️" : "Checklist created ☑️");
   changePage("lists");
 }
 
@@ -3498,6 +3585,9 @@ function openListItemModal(listId, itemId = "") {
   document.getElementById("listItemTitle").value = item?.title || "";
   document.getElementById("listItemQuantity").value = item?.quantity || "";
   document.getElementById("listItemDetail").value = item?.detail || "";
+  document.getElementById("listItemAmountWrap").classList.toggle("hidden", !list.amountEnabled);
+  document.getElementById("listItemAmountLabel").textContent = `Amount (${listAmountCurrency(list.amountCurrency)}) · optional`;
+  document.getElementById("listItemAmount").value = validListAmount(item?.amountCents)===null?"":(item.amountCents/100).toFixed(2);
   const laneWrap = document.getElementById("listItemLaneWrap");
   const laneSelect = document.getElementById("listItemLane");
   if (laneWrap && laneSelect) {
@@ -3536,6 +3626,9 @@ function saveListItem() {
   const title = document.getElementById("listItemTitle").value.trim();
   if (!title) return showToast("Add an item first ☑️");
   const old = list.items.find(item => item.id === itemId);
+  const rawAmount=document.getElementById("listItemAmount").value.trim();
+  const amountCents=list.amountEnabled?parseListAmount(rawAmount):validListAmount(old?.amountCents);
+  if(list.amountEnabled&&rawAmount&&amountCents===null)return showToast("Enter a valid amount with up to two decimal places.");
   const packingMode=isPackingList(list),packingCategorySelect=document.getElementById("listItemPackingCategory");
   const packingDetail=packingMode?String(packingCategorySelect?.value||smartPackingCategory(title,list)).trim():"";
   if(packingMode)ensurePackingCustomCategory(list,packingDetail);
@@ -3543,6 +3636,7 @@ function saveListItem() {
     id: itemId || createId(),
     title,
     quantity: document.getElementById("listItemQuantity").value.trim(),
+    amountCents,
     detail: packingMode ? packingDetail : document.getElementById("listItemDetail").value.trim(),
     lane: list.columnMode ? listEffectiveLane(list, document.getElementById("listItemLane")?.value || old?.lane || listFallbackLane(list)) : "both",
     completed: old?.completed || false,
@@ -3584,13 +3678,14 @@ function quickAddListItems(listId) {
   if (!list || !input) return;
   const lines = parseLines(input.value);
   if (!lines.length) return showToast("Type at least one line first 🌸");
+  if(list.amountEnabled && lines.some(line=>{const parts=line.split("|");return parts.length>4||(parts[3]?.trim()&&parseListAmount(parts[3])===null);}))return showToast("Check amounts: item | quantity | detail | amount");
   const quickLane = list.columnMode ? listEffectiveLane(list, document.getElementById(`quickListLane_${listId}`)?.value || listFallbackLane(list)) : "both";
   const created = lines.map(line => {
-    const [titleRaw, quantityRaw = "", detailRaw = ""] = line.split("|").map(part => part.trim());
+    const [titleRaw, quantityRaw = "", detailRaw = "", amountRaw = ""] = line.split("|").map(part => part.trim());
     const packing=isPackingList(list),title=packing?smartPackingCanonicalTitle(titleRaw):titleRaw;
     const detail=packing?(detailRaw||smartPackingCategory(title,list)):detailRaw;
     if(packing&&detailRaw){ensurePackingCustomCategory(list,detail);rememberPackingCategory(title,detail);}
-    return { id: createId(), title, quantity: quantityRaw, detail, lane: quickLane, completed: false, createdAt: Date.now(), updatedAt: Date.now() };
+    return { id: createId(), title, quantity: quantityRaw, detail, amountCents: list.amountEnabled ? parseListAmount(amountRaw) : null, lane: quickLane, completed: false, createdAt: Date.now(), updatedAt: Date.now() };
   }).filter(item => item.title);
   if (!created.length) return showToast("Nothing to add yet 🌸");
   list.items.push(...created);
