@@ -663,6 +663,17 @@
         <div class="form-group"><label for="listDetailLabel">Extra field 2 label <span class="optional-label">optional</span></label><input id="listDetailLabel" type="text" placeholder="Detail" /></div>
       </div>
       <p class="field-help list-modal-help">Each checklist item is stored as its own entry, so you can check, edit, or remove items independently. You can also rename the extra fields to fit the list.</p>
+      <div class="list-column-settings list-amount-settings">
+        <label class="partner-share-toggle"><input id="listAmountEnabled" type="checkbox" /><span>💸 <strong>Enable amount field</strong></span></label>
+        <div class="list-amount-options">
+          <small class="field-help">Optional for bills, shopping and savings. Checking an item counts its amount as paid or set aside.</small>
+          <div class="form-group"><label for="listAmountCurrency">Currency (display only)</label><select id="listAmountCurrency"><option value="PHP">PHP (₱)</option><option value="USD">USD ($)</option><option value="JPY">JPY (¥)</option><option value="EUR">EUR (€)</option><option value="GBP">GBP (£)</option></select></div>
+          <label class="partner-share-toggle"><input id="listAmountSummary" type="checkbox" checked /><span>Show amount summary</span></label>
+          <label class="partner-share-toggle"><input id="listAmountColumnTotals" type="checkbox" checked /><span>Show subtotal per column</span></label>
+          <label class="partner-share-toggle"><input id="listAmountConvert" type="checkbox" /><span>Move existing numeric Total / Amount / Price fields into Amount</span></label>
+          <small class="field-help">Only when you choose this option on Save. Unrecognized, ambiguous and nonnumeric details stay untouched. Existing Amount values are never overwritten.</small>
+        </div>
+      </div>
       <div class="list-column-settings">
         <label class="partner-share-toggle list-column-toggle"><input id="listColumnMode" type="checkbox" /><span>👥 <strong>Organize into columns</strong></span></label>
         <small class="field-help">Optional for any List, including private ones. Choose 1–5 columns and name them however you like. New column layouts start with 3.</small>
@@ -711,6 +722,7 @@
         <div class="form-group"><label for="listItemQuantity" id="listItemQuantityLabel">Quantity <span class="optional-label">optional</span></label><input id="listItemQuantity" type="text" placeholder="2 bottles" /></div>
         <div class="form-group"><label for="listItemDetail" id="listItemDetailLabel">Detail <span class="optional-label">optional</span></label><input id="listItemDetail" type="text" placeholder="size M, aisle 4..." /><select id="listItemPackingCategory" class="hidden" aria-label="Packing category"></select><small id="listItemPackingCategoryHint" class="packing-category-hint hidden">Hana suggests a category. Change it anytime — manual choices are remembered for future packing lists.</small></div>
       </div>
+      <div id="listItemAmountWrap" class="form-group hidden"><label id="listItemAmountLabel" for="listItemAmount">Amount · optional</label><input id="listItemAmount" type="text" inputmode="decimal" placeholder="0.00" autocomplete="off" /></div>
       <div id="listItemLaneWrap" class="form-group hidden"><label for="listItemLane">Column</label><select id="listItemLane"></select></div>
       <div class="modal-actions task-modal-actions">
         <button id="deleteListItemFromModal" class="danger-button hidden" type="button">Delete item</button>
