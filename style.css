@@ -5261,3 +5261,16 @@ body.list-reordering {-webkit-user-select:none;user-select:none}
     min-width:30px;width:30px;
   }
 }
+
+/* Optional list monetary summary · Version 1 */
+.list-amount-options {display:none;gap:9px;margin-top:8px}
+.list-amount-settings:has(#listAmountEnabled:checked) .list-amount-options {display:grid}
+.list-amount-summary {display:grid;gap:8px;padding:14px;border:1px solid var(--border-soft);border-radius:16px;background:var(--pink-50);margin:12px 0;min-width:0}
+.list-amount-summary small,.list-lane-amount small {font-size:12px;overflow-wrap:anywhere}
+.list-amount-remaining {font-size:clamp(22px,6vw,32px);color:var(--rose);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;line-height:1.12}
+.list-amount-totals {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;border-top:1px solid var(--border-soft);padding-top:9px}
+.list-amount-totals>div {display:grid;gap:3px;min-width:0}
+.list-amount-totals b {font-size:14px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.list-item-amount {color:var(--rose);font-weight:700;font-variant-numeric:tabular-nums}
+.list-lane-amount {display:grid;gap:3px;margin:4px 0 8px;color:var(--rose);font-variant-numeric:tabular-nums;min-width:0}
+.list-amount-summary .progress-track {margin:2px 0}
